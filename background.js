@@ -34,9 +34,9 @@ async function refreshApiKeyCache() {
     apiCache = {
       openrouterApiKey: result.openrouterApiKey || null,
       selectedModel: result.selectedModel || null,
-      selectedProvider: result.selectedProvider || 'openrouter',
+      selectedProvider: result.selectedProvider || 'ollama',
       ollamaBaseUrl: result.ollamaBaseUrl || 'http://localhost:11434',
-      ollamaModel: result.ollamaModel || null,
+      ollamaModel: result.ollamaModel || 'llama3.2',
       lastUpdate: Date.now()
     };
     
@@ -310,7 +310,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 // Handle chat generation requests
 async function handleChatGeneration(request) {
-  const { messages, model, options = {} } = request;
+  const { messages, options = {} } = request;
+  let { model } = request;
+  
+  // If no model specified, use the default for the configured provider
+  if (!model) {
+    if (apiCache.selectedProvider === 'ollama') {
+      model = apiCache.ollamaModel || 'llama3.2';
+    } else {
+      model = apiCache.selectedModel || 'anthropic/claude-3.5-sonnet';
+    }
+  }
   
   // Determine provider from model or use cache
   const provider = getProviderForModel(model);
@@ -585,9 +595,20 @@ async function handleStreamingChat(request, sender) {
 
 // Helper functions
 function getProviderForModel(model) {
+  // If no model specified, use the configured provider or default to Ollama
+  if (!model) {
+    return apiCache.selectedProvider || 'ollama';
+  }
+  
   if (model.startsWith('ollama/')) {
     return 'ollama';
   }
+  
+  // If configured provider is Ollama and model doesn't have prefix, assume Ollama
+  if (apiCache.selectedProvider === 'ollama') {
+    return 'ollama';
+  }
+  
   return 'openrouter';
 }
 

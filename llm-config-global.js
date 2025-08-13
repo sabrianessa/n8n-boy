@@ -18,6 +18,14 @@ window.LLM_CONFIG= {
   keyPrefix: 'sk-or-v1-',
   keyMinLength: 30,
   defaultModel: 'anthropic/claude-sonnet-4',
+  defaultProvider: 'ollama',
+
+  // Ollama configuration
+  ollama: {
+    defaultBaseUrl: 'http://localhost:11434',
+    defaultModel: 'llama3.2',
+    supportedCapabilities: ['chat', 'completion', 'embeddings', 'streaming']
+  },
 
   // Available models
   models: {
