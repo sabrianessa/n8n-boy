@@ -247,45 +247,94 @@ class FormValidator {
 // Chrome API Utilities
 const chromeUtils = {
   isAvailable() {
-    return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync;
+    try {
+      return !!(chrome && chrome.storage && chrome.storage.sync && chrome.runtime && chrome.runtime.id);
+    } catch (error) {
+      return false;
+    }
+  },
+
+  isContextValid() {
+    try {
+      return !!(chrome && chrome.runtime && chrome.runtime.id && !chrome.runtime.lastError);
+    } catch (error) {
+      return false;
+    }
   },
 
   async get(keys) {
-    if (!this.isAvailable()) {return {};}
-    return new Promise((resolve) => {
-      chrome.storage.sync.get(keys, (result) => {
-        resolve(result);
-      });
+    if (!this.isAvailable()) {
+      throw new Error('Extension context invalidated. Please reload the extension.');
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        chrome.storage.sync.get(keys, (result) => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(`Storage error: ${chrome.runtime.lastError.message}`));
+          } else {
+            resolve(result);
+          }
+        });
+      } catch (error) {
+        reject(new Error('Extension context invalidated. Please reload the extension.'));
+      }
     });
   },
 
   async set(data) {
-    if (!this.isAvailable()) {return false;}
-    return new Promise((resolve) => {
-      chrome.storage.sync.set(data, () => {
-        resolve(!chrome.runtime.lastError);
-      });
+    if (!this.isAvailable()) {
+      throw new Error('Extension context invalidated. Please reload the extension.');
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        chrome.storage.sync.set(data, () => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(`Storage error: ${chrome.runtime.lastError.message}`));
+          } else {
+            resolve(true);
+          }
+        });
+      } catch (error) {
+        reject(new Error('Extension context invalidated. Please reload the extension.'));
+      }
     });
   },
 
   sendMessage(message, callback) {
-    if (!this.isAvailable() || !chrome.runtime) {
+    if (!this.isContextValid()) {
+      if (callback) callback({ success: false, error: 'Extension context invalidated' });
       return;
     }
-    chrome.runtime.sendMessage(message, callback);
+    
+    try {
+      chrome.runtime.sendMessage(message, (response) => {
+        if (chrome.runtime.lastError) {
+          console.error('Runtime error:', chrome.runtime.lastError.message);
+          if (callback) callback({ success: false, error: chrome.runtime.lastError.message });
+        } else {
+          if (callback) callback(response);
+        }
+      });
+    } catch (error) {
+      if (callback) callback({ success: false, error: 'Extension context invalidated' });
+    }
   },
 
   sendMessageToActiveTab(message) {
-    if (!this.isAvailable() || !chrome.tabs) {
+    if (!this.isContextValid() || !chrome.tabs) {
       return;
     }
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, message, () => {
-          // Silently handle errors - content script may not be loaded
-        });
-      }
-    });
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (tabs[0]) {
+          chrome.tabs.sendMessage(tabs[0].id, message, () => {
+            // Silently handle errors - content script may not be loaded
+          });
+        }
+      });
+    } catch (error) {
+      console.warn('Failed to send message to active tab:', error);
+    }
   },
 };
 

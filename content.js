@@ -13,13 +13,13 @@
   // Global configuration and state
   let extensionConfig = {
     isEnabled: true,
-    selectedProvider: 'openrouter',
-    selectedModel: 'anthropic/claude-sonnet-4',
+    selectedProvider: 'ollama',
+    selectedModel: 'ollama/llama3.2',
     connectionTheme: 'matrix',
     fabChatTheme: 'matrix',
     openrouterApiKey: null,
     ollamaBaseUrl: 'http://localhost:11434',
-    ollamaModel: 'llama3.2:latest'
+    ollamaModel: 'llama3.2'
   };
 
   // Chat state management
@@ -87,49 +87,79 @@
       const model = this.extractOllamaModelName(extensionConfig.selectedModel);
       
       return new Promise((resolve, reject) => {
-        chrome.runtime.sendMessage({
-          action: 'generateChat',
-          messages: messages,
-          model: extensionConfig.selectedModel,
-          options: {
-            temperature: options.temperature || 0.7,
-            max_tokens: options.maxTokens || 3000,
-            format: options.jsonMode ? 'json' : undefined,
-            stream: false
-          }
-        }, (response) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error(`Runtime error: ${chrome.runtime.lastError.message}`));
-          } else if (response.success) {
-            resolve(response.data);
-          } else {
-            reject(new Error(response.error || 'Ollama request failed'));
-          }
-        });
+        // Check if chrome runtime is available
+        if (!chrome.runtime || !chrome.runtime.sendMessage) {
+          reject(new Error('Extension context invalidated. Please reload the page.'));
+          return;
+        }
+
+        try {
+          chrome.runtime.sendMessage({
+            action: 'generateChat',
+            messages: messages,
+            model: extensionConfig.selectedModel,
+            options: {
+              temperature: options.temperature || 0.7,
+              max_tokens: options.maxTokens || 3000,
+              format: options.jsonMode ? 'json' : undefined,
+              stream: false
+            }
+          }, (response) => {
+            if (chrome.runtime.lastError) {
+              const error = chrome.runtime.lastError.message;
+              if (error.includes('Extension context invalidated')) {
+                reject(new Error('Extension context invalidated. Please reload the page.'));
+              } else {
+                reject(new Error(`Runtime error: ${error}`));
+              }
+            } else if (response && response.success) {
+              resolve(response.data);
+            } else {
+              reject(new Error(response?.error || 'Ollama request failed'));
+            }
+          });
+        } catch (error) {
+          reject(new Error('Extension context invalidated. Please reload the page.'));
+        }
       });
     }
 
     async generateOpenRouterChat(messages, options = {}) {
       return new Promise((resolve, reject) => {
-        chrome.runtime.sendMessage({
-          action: 'generateChat',
-          messages: messages,
-          model: extensionConfig.selectedModel,
-          options: {
-            temperature: options.temperature || 0.7,
-            max_tokens: options.maxTokens || 3000,
-            format: options.jsonMode ? 'json' : undefined,
-            stream: false
-          }
-        }, (response) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error(`Runtime error: ${chrome.runtime.lastError.message}`));
-          } else if (response.success) {
-            resolve(response.data);
-          } else {
-            reject(new Error(response.error || 'OpenRouter request failed'));
-          }
-        });
+        // Check if chrome runtime is available
+        if (!chrome.runtime || !chrome.runtime.sendMessage) {
+          reject(new Error('Extension context invalidated. Please reload the page.'));
+          return;
+        }
+
+        try {
+          chrome.runtime.sendMessage({
+            action: 'generateChat',
+            messages: messages,
+            model: extensionConfig.selectedModel,
+            options: {
+              temperature: options.temperature || 0.7,
+              max_tokens: options.maxTokens || 3000,
+              format: options.jsonMode ? 'json' : undefined,
+              stream: false
+            }
+          }, (response) => {
+            if (chrome.runtime.lastError) {
+              const error = chrome.runtime.lastError.message;
+              if (error.includes('Extension context invalidated')) {
+                reject(new Error('Extension context invalidated. Please reload the page.'));
+              } else {
+                reject(new Error(`Runtime error: ${error}`));
+              }
+            } else if (response && response.success) {
+              resolve(response.data);
+            } else {
+              reject(new Error(response?.error || 'OpenRouter request failed'));
+            }
+          });
+        } catch (error) {
+          reject(new Error('Extension context invalidated. Please reload the page.'));
+        }
       });
     }
 
@@ -137,22 +167,46 @@
       chatState.isStreaming = true;
       chatState.streamBuffer = '';
 
-      chrome.runtime.sendMessage({
-        action: 'streamChat',
-        messages: messages,
-        model: extensionConfig.selectedModel,
-        options: {
-          temperature: 0.7,
-          max_tokens: 3000,
-          stream: true
-        }
-      }, (response) => {
-        if (chrome.runtime.lastError) {
-          onError(new Error(`Runtime error: ${chrome.runtime.lastError.message}`));
-        } else if (!response.success) {
-          onError(new Error(response.error || 'Streaming request failed'));
-        }
-      });
+      // Check if chrome runtime is available
+      if (!chrome.runtime || !chrome.runtime.sendMessage) {
+        onError(new Error('Extension context invalidated. Please reload the page.'));
+        return;
+      }
+
+      try {
+        chrome.runtime.sendMessage({
+          action: 'streamChat',
+          messages: messages,
+          model: extensionConfig.selectedModel,
+          options: {
+            temperature: 0.7,
+            max_tokens: 3000,
+            stream: true
+          }
+        }, (response) => {
+          if (chrome.runtime.lastError) {
+            const error = chrome.runtime.lastError.message;
+            if (error.includes('Extension context invalidated')) {
+              onError(new Error('Extension context invalidated. Please reload the page.'));
+            } else {
+              onError(new Error(`Runtime error: ${error}`));
+            }
+          } else if (!response || !response.success) {
+            onError(new Error(response?.error || 'Streaming request failed'));
+          }
+        });
+      } catch (error) {
+        onError(new Error('Extension context invalidated. Please reload the page.'));
+      }
+    }
+
+    // Utility function to check extension context health
+    isExtensionContextValid() {
+      try {
+        return !!(chrome && chrome.runtime && chrome.runtime.sendMessage && chrome.runtime.id);
+      } catch (error) {
+        return false;
+      }
     }
 
     getProviderForModel(model) {
