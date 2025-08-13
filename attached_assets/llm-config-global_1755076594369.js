@@ -184,7 +184,8 @@ window.getModelIds = function(){
 /**
  * Get default model configuration
  */
-window.getDefaultModel = function() {\n  const defaultModelName = Object.keys(LLM_CONFIG.models).find(
+window.getDefaultModel = function() {
+  const defaultModelName = Object.keys(LLM_CONFIG.models).find(
     name => LLM_CONFIG.models[name].id === LLM_CONFIG.defaultModel,
   );
   return LLM_CONFIG.models[defaultModelName || 'anthropic/claude-sonnet-4'];
