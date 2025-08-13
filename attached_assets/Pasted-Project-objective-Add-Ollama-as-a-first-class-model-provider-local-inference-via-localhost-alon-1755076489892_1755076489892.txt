@@ -1,0 +1,256 @@
+Project objective
+
+* Add Ollama as a first-class model provider (local inference via localhost) alongside OpenAI, Anthropic, and Gemini.
+* Maintain the existing multi-agent orchestration, JSON/code/structured-output tooling, and node-context features.
+* Keep the UI minimal and consistent with current design; only add what’s necessary to configure and select Ollama.
+* Reuse existing provider abstraction and streaming UI where possible.
+
+Non-goals
+
+* Do not alter the orchestrator’s routing logic beyond adding a new provider option and capability checks.
+* Do not remove or change existing provider behavior.
+* Do not introduce new complex UI patterns; keep to current visual language.
+
+High-level approach
+
+* Introduce a new provider adapter “Ollama” that implements the same internal provider interface used by OpenAI/Anthropic/Gemini.
+* Centralize all Ollama HTTP I/O in the background service worker; content scripts and popup/options communicate via messaging to avoid CORS issues.
+* Add minimal configuration fields (base URL, default model, timeouts, JSON mode toggle) in the Options page; include a “Test connection” action.
+* Extend the provider registry to recognize “ollama” and expose capabilities (chat, completion, streaming, JSON output, embeddings).
+* Update the chat and tool UIs to allow selecting Ollama as the active provider; ensure streaming rendering remains identical to other providers.
+* Respect existing structured-output and JSON agents by using Ollama’s native JSON output option.
+
+Permissions and manifest
+
+* Add host permission: http://localhost:11434/*
+* Ensure “storage” permission already exists for saving settings.
+* Confirm background service worker can perform fetch to localhost. If needed, add “declarativeNetRequest” rule to allow localhost calls.
+* No content-script fetches to Ollama; route through background.
+
+Provider adapter: Ollama
+
+* Endpoints to support:
+
+Chat: POST /api/chat (preferred for multi-turn; supports messages array).
+Generate: POST /api/generate (single prompt; can be used by legacy completion paths).
+Embeddings: POST /api/embeddings (for any feature needing vectorization).
+
+
+* Streaming behavior:
+
+Ollama streams line-delimited JSON chunks; each chunk contains partial output; completed with a “done” signal. Parse incrementally and forward tokens to the UI stream handler used by other providers.
+
+
+* Core request fields:
+
+model: the selected local model (e.g., llama3, mistral, qwen, etc.).
+messages or prompt: depending on chat vs generate path; replicate your internal representation to Ollama’s schema.
+stream: true for streaming; false for non-stream calls (e.g., embeddings).
+options: map your generic knobs to Ollama’s: temperature, top_p, top_k, num_predict, stop, seed.
+format: use “json” for strict JSON outputs when the caller requests structured output (mirror existing JSON/structured agents).
+
+
+* Error handling:
+
+Server offline: detect ECONNREFUSED/timeout and surface a specific “Ollama server not running” status with a restart hint.
+Model missing: if Ollama returns model not found, surface a clear “Model not installed” message and suggest: ollama pull .
+Timeouts: apply a configurable timeout; cancel the underlying fetch and return a standardized timeout error to the UI.
+
+
+* Capability flags exposed to orchestrator:
+
+supportsChat: true
+supportsCompletion: true
+supportsStreaming: true
+supportsJSONMode: true (via format: “json”)
+supportsEmbeddings: true
+supportsTools/functions: false (unless you have an existing function-calling abstraction and wish to add a prompt-level workaround; default to false for reliability).
+
+
+
+Options/settings
+
+* Add provider-level settings for Ollama:
+
+Base URL (default http://localhost:11434)
+Default model (string)
+Timeout (ms)
+JSON mode default (boolean)
+
+
+* Provide a “Test connection” button:
+
+Pings /api/tags or attempts a trivial /api/generate with stream=false to verify server and model availability.
+Surface model list if available (from /api/tags); let user pick default model from list.
+
+
+* Validate and persist settings using the same storage schema and versioning you use for other providers.
+
+Provider registry integration
+
+* Register “ollama” with the standardized provider interface used by the orchestrator.
+* Ensure provider selection is possible from:
+
+Popup/provider dropdown.
+Any per-agent model selection UI (retain existing pattern).
+
+
+* If your orchestrator auto-selects providers based on task, allow Ollama to be opted in/out via a simple toggle in settings to prevent accidental routing when the server is down.
+
+Streaming pipeline
+
+* Reuse the existing stream rendering in the chat UI and code/JSON UIs.
+* Add a stream parser for Ollama’s line-delimited JSON; extract token content and completion metadata.
+* Maintain token-by-token updates, code block detection, and copy buttons as in current UI.
+* Make sure cancellation via UI propagates to the background fetch and aborts cleanly.
+
+JSON/structured-output compatibility
+
+* When a caller requests structured output (your JSON agent, structured passes):
+
+Set format: “json” in the Ollama request.
+Enforce your existing response schema validation before surfacing output; on validation failure, retry once with a stricter instruction preamble matching your current JSON agent behavior.
+Keep the “Fix JSON” utility available; prefer native JSON mode first.
+
+
+
+Embeddings support (if used anywhere)
+
+* Map calls to POST /api/embeddings with required fields.
+* Normalize output vectors into your internal embeddings shape.
+* Include in “Test connection” an optional embeddings probe if that path is used by your features.
+
+Multi-agent orchestration
+
+* Keep the orchestrator logic intact; add Ollama as a valid backend for any agent.
+* Where the orchestrator selects a provider:
+
+Respect a global “prefer Ollama” toggle if enabled.
+If Ollama is selected but unavailable, fail fast with a single, clear error and do not silently fallback unless user opted into fallback in settings.
+
+
+* Agents that rely on very long context or tool use should default back to cloud providers unless user explicitly forces Ollama.
+
+Node-context features (“Help with 1 node”, parameter extraction)
+
+* No changes to the extraction logic.
+* Ensure that the prompt payload handed to the provider adapter is unchanged; only the transport and stream parsing differ.
+
+Minimal UI adjustments
+
+* Popup:
+
+Add Ollama to provider selector.
+If selected, show compact fields: Base URL, Default Model, Test button, Save.
+Show a subtle status pill: “Running” / “Offline” after test.
+
+
+* Chat UI:
+
+Provider badge reflects Ollama when active.
+No additional chrome; reuse stream UI and code blocks.
+
+
+* Options page:
+
+Provider tab or section for Ollama matching existing provider sections.
+
+
+* No extra colors/themes; follow the current light/dark scheme and spacing.
+
+Resilience, stability, and DX
+
+* Timeouts and retries:
+
+Single retry for transient network errors.
+No automatic retry on “model not found”.
+
+
+* Concurrency:
+
+Support multiple simultaneous chats; isolate each stream with a unique request ID and cancellation token.
+
+
+* Logging:
+
+Reuse existing debug logging with provider tag [ollama]; ensure logs can be toggled off.
+
+
+* Telemetry:
+
+No external telemetry; all local.
+
+
+* Security:
+
+Only allow localhost by default; if user changes base URL, warn once if it is not localhost.
+
+
+
+QA plan
+
+* Unit tests:
+
+Stream parser: partial, complete, and malformed chunk sequences.
+Error mapping: offline, model missing, timeout.
+JSON mode: valid and invalid JSON outputs with schema validation pass/fail.
+
+
+* Integration tests:
+
+Start Ollama locally; verify chat streaming, non-streaming, and embeddings.
+Switch providers mid-session; verify state remains consistent.
+
+
+* UX checks:
+
+Provider switching persistence between sessions.
+Test button feedback states: in-progress, success (model count), failure (human-readable cause).
+
+
+* Performance:
+
+Measure first-token latency vs other providers; ensure UI remains responsive during chunk processing.
+
+
+
+Migration and rollout
+
+* Storage:
+
+Add a versioned settings schema entry for “ollama”.
+Migrate on install/update; default to disabled if server not reachable.
+
+
+* Changelog:
+
+Note new provider, permissions, and how to enable local models.
+
+
+* Documentation:
+
+One concise “Using Ollama locally” page with install steps (Ollama install, pull a model, start server), configuring the extension, and testing connection.
+
+
+* Fallback plan:
+
+If Ollama errors become frequent, allow users to set a per-agent fallback provider in Options.
+
+
+
+Acceptance criteria
+
+* Users can select “Ollama” as provider, configure Base URL, Default Model, and verify via Test connection.
+* Chat, JSON, and Code agents work with streamed responses from Ollama with identical UI behavior to existing providers.
+* Structured-output requests produce valid JSON via format: “json”; validation and fix-up flows function as before.
+* Clear, actionable errors for server offline, model missing, and timeouts.
+* No regressions to other providers or existing features.
+* Host permissions limited to localhost by default; background worker handles all Ollama I/O.
+
+Post-merge sanity checklist
+
+* Manifest updated and loads in Chrome/Brave with no warnings.
+* Options page saves and restores Ollama settings.
+* Stream cancellation is reliable.
+* Orchestrator can route to Ollama when selected, and avoids silent fallbacks.
+* Minimal UI additions match existing style and spacing
